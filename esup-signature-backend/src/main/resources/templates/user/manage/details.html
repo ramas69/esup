@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="fr" xmlns:th="http://www.thymeleaf.org" xmlns:sd="http://www.w3.org/1999/xhtml">
+<!--/*@thymesVar id="signBook" type="org.esupportail.esupsignature.entity.SignBook"*/-->
+<!--/*@thymesVar id="signRequest" type="org.esupportail.esupsignature.entity.SignRequest"*/-->
+<!--/*@thymesVar id="signRequests" type="org.springframework.data.domain.Page<esupportail.esupsignature.entity.SignRequest>"*/-->
+<!--/*@thymesVar id="statusFilter" type="org.esupportail.esupsignature.entity.enums.SignRequestStatus"*/-->
+<!--/*@thymesVar id="form" type="org.esupportail.esupsignature.entity.Form"*/-->
+<head th:replace="~{fragments/head :: head}"></head>
+<script th:inline="javascript" type="module">
+    import {ListSignBooksUi} from '/js/modules/ui/signbooks/ListSignBooksUi.js?version=@[(${versionApp})]@';
+    new ListSignBooksUi([[${signBooks}]], [[${statusFilter}]], [[${recipientsFilter}]], [[${workflowFilter}]], [[${creatorFilter}]], [[${docTitleFilter}]], [[${dateFilter}]], [[${infiniteScrolling}]], [[${_csrf}]], "user/manage/workflow/[[${workflow.id}]]");
+</script>
+<body>
+<header th:replace="~{fragments/nav :: nav}"></header>
+<main role="main">
+    <div class="wrapper">
+        <nav id="breadcrumb" aria-label="breadcrumb" class="breadcrumb-nav breadcrumb-nav-full-fixed">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item"><a href="/user/manage">Espace superviseurs</a></li>
+                <li class="breadcrumb-item active"><span th:text="${workflow.description}"></span></li>
+            </ol>
+        </nav>
+        <div id="content" class="content-fixed-breadcrumb">
+            <div id="signButtons" class="fixed-action-btns active">
+                <ul id="buttonList" class="list-unstyled">
+                    <li th:if="${hided}">
+                        <a th:href="'/user/manage/workflow/' + ${workflow.id} + '/signbooks'" type="button" class="btn-floating btn-lg bg-primary" title="Afficher les demandes non masquées">
+                            <i class="fi fi-rr-eye fa-2xl" style="margin-top: 10px;"></i>
+                        </a>
+                    </li>
+                    <li th:unless="${hided}">
+                        <a th:href="'/user/manage/workflow/' + ${workflow.id} + '/signbooks?hided=true'" type="button" class="btn-floating btn-lg bg-primary" title="Afficher les demandes masquées">
+                            <i class="fi fi-rr-eye-crossed fa-2xl" style="margin-top: 10px;"></i>
+                        </a>
+                    </li>
+                    <li>
+                        <a th:href="'user/manage/workflow/' + ${workflow.id} + '/datas/csv'" type="button" class="btn-floating btn-lg bg-primary">
+                            <i class="fi fi-rr-file-csv fa-2xl" style="margin-top: 10px;"></i>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+            <div class="d-flex align-items-center justify-content-center"><h5 class="text-center" th:text="'Circuit : ' + ${workflow.description}"></h5> <h5 th:if="${hided}">(Demandes masquées)</h5></div>
+            <div class="table-fix-head scrollbar-style rounded-3 p-0 m-2">
+                <table class="table table-light table-borderless table-hover">
+                    <thead class="table-secondary">
+                    <tr style="z-index: 2;">
+                        <form>
+                        <th class="text-center">
+                            <select es-search-text="Titre du document" th:es-search-url="'/user/manage/workflow/' + ${workflow.id} + '/search-doc-titles'" id="docTitleFilter" class="slim-select-filter-search sign-request-filter" data-placeholder="Titre des documents" data-allow-deselect="true">
+                                <option data-placeholder="true"></option>
+                                <option value="all">Tout</option>
+                            </select>
+                        </th>
+                        <th class="d-none d-lg-table-cell">
+                            <select id="creatorFilter" class="auto-select-users sign-request-filter" data-es-check-cert="false" data-placeholder="Créateur" data-allow-deselect="true">
+                                <option data-placeholder="true"></option>
+                                <option value="all">Tout</option>
+                            </select>
+                        </th>
+                        <th class="d-none d-xl-table-cell">
+                            <div class="d-flex text-center">
+                                <input type="date" id="dateFilter" name="dateFilter" placeholder="Date de création" title="Date de création" class="form-control date sign-request-filter" th:value="${dateFilter}" onchange="submit();">
+                                <a class="sorted my-auto text-center ms-1" sd:pagination-sort="createDate"><i class="fa-solid fa-sort"></i></a>
+                            </div>
+                        </th>
+                        <th class="d-none d-lg-table-cell">
+                            <select id="recipientsFilter" class="auto-select-users sign-request-filter" data-es-check-cert="false" data-placeholder="Participants" data-allow-deselect="true">
+                                <option data-placeholder="true"></option>
+                                <option value="all">Tout</option>
+                            </select>
+                        </th>
+                        <th class="d-none d-xxl-table-cell"><a class="sorted" sd:pagination-sort="endDate">Date dernière modification</a></th>
+                        <th class="d-none d-md-table-cell">
+                            <div class="d-flex text-center">
+                            <select class="slim-select-filter sign-request-filter" name="statusFilter" id="statusFilter" onchange="submit();">
+                                <option value="" data-placeholder="true">Choisir un statut</option>
+                                <option value="all">Tous</option>
+                                <option value="deleted">Supprimé</option>
+                                <th:block th:each="status : ${statuses}">
+                                    <option th:if="${status.name == statusFilter}" th:value="${status}"
+                                            selected="selected"
+                                            th:text="#{'signbook.status.' + ${status}}"></option>
+                                    <option th:unless="${status == statusFilter}" th:value="${status}"
+                                            th:text="#{'signbook.status.' + ${status}}"></option>
+                                </th:block>
+                            </select>
+                            <a class="sorted my-auto text-center ms-1" sd:pagination-sort="status"><i class="fa-solid fa-sort"></i></a>
+                            </div>
+                        </th>
+                        <th >Actions</th>
+                        </form>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <th:block th:each="signBook : ${signBooks}">
+                        <tr th:data-href="'/user/signbooks/' + ${signBook.id}">
+<!--                                    <td class="w-20 d-none d-lg-table-cell">-->
+<!--                                        <input type="checkbox" class="form-check-input" class="sign-requests-ids" name="ids[]" th:value="${signRequest.id}" th:data-es-signrequest-status="${signRequest.status}"-->
+<!--                                               th:data-es-sign-type="${signBook.liveWorkflow.currentStep != null ? signBook.liveWorkflow.currentStep.signType : ''}"-->
+<!--                                               th:data-es-signbook-id="${signBook.id}">-->
+<!--                                    </td>-->
+                            <td class="clickable-td text-break"><i class="fi fi-rr-file"></i> <span th:text="${signBook.subject}"></span></td>
+                            <td class="clickable-td d-none d-lg-table-cell" th:text="${signBook.createBy.firstname} + ' ' + ${signBook.createBy.name}"></td>
+                            <td class="clickable-td d-none d-xl-table-cell"><span th:text="${#dates.format(signBook.createDate, 'dd/MM/yyyy HH:mm')}"></span>
+                            </td>
+                            <td class="d-none d-lg-table-cell">
+                                <div class="dropdown">
+                                    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" th:id="'dropdownMenuButton-' + ${signBook.id}" data-bs-toggle="dropdown">
+                                        <i class="fi fi-rr-queue-alt"></i> Participants
+                                    </button>
+                                    <ul class="dropdown-menu" th:aria-labelledby="'dropdownMenuButton-' + ${signBook.id}">
+                                        <th:block th:each="liveWorkflowStep, iterator : ${signBook.liveWorkflow.liveWorkflowSteps}">
+                                            <th:block th:each="recipient : ${liveWorkflowStep.recipients}">
+                                                <li class="dropdown-item" th:title="${recipient.user.email}" style="display: inline-flex;">
+                                                    <span class="badge rounded-pill rounded-5 text-bg-primary" th:text="${iterator.index + 1}" style="font-size: 13px; line-height: 12px;"></span> 
+                                                    <span class="me-1" th:if="${!#strings.isEmpty(recipient.user.firstname) && !#strings.isEmpty(recipient.user.name)}" style="word-break: break-all" th:text="${recipient.user.firstname + ' ' + recipient.user.name}"></span>
+                                                    <span class="me-1" th:if="${#strings.isEmpty(recipient.user.firstname) && #strings.isEmpty(recipient.user.name)}" style="word-break: break-all" th:text="${recipient.user.email}"></span>
+                                                    <div th:switch="${recipient.signed}" th:if="${signBook.signRequests.size() == 1}">
+                                                        <th:block th:case="true">
+                                                            <i th:if="${(signBook.status == null || signBook.status.name() != 'refused')}" title="A signé le document" class="fa-solid fa-check-circle text-success"></i>
+                                                            <i th:if="${(signBook.status != null && signBook.status.name() == 'refused')}"  title="A refusé le document" class="fa-solid fa-times-circle text-danger"></i>
+                                                        </th:block>
+                                                        <th:block th:case="false">
+                                                            <i th:if="${(signBook.status != null && signBook.status.name() == 'pending')}" title="En attente de signature" class="fa-solid fa-clock text-warning"></i>
+                                                            <i th:if="${(signBook.status == null || signBook.status.name() != 'pending')}" title="N'a pas signé le document" class="fa-solid fa-minus-circle text-secondary"></i>
+                                                        </th:block>
+                                                    </div>
+                                                </li>
+                                            </th:block>
+                                        </th:block>
+                                    </ul>
+                                </div>
+                            </td>
+                            <td class="clickable-td d-none d-xxl-table-cell">
+                                <span th:if="${signBook.endDate != null}" th:text="${#dates.format(signBook.endDate, 'dd/MM/yyyy HH:mm')}"></span>
+                                <span th:unless="${signBook.endDate != null && signBook.signRequests.size() == 1 && (signBook.signRequests.get(0).lastSignedDocument == null || signBook.signRequests.get(0).lastSignedDocument.createDate == null)}"
+                                    th:text="${#dates.format(signBook.signRequests.get(0).lastSignedDocument.createDate, 'dd/MM/yyyy HH:mm')}"></span>
+                            </td>
+                            <td class="clickable-td d-none d-md-table-cell"
+                                style="width: 150px;">
+                                <div th:replace="~{user/signbooks/includes/status :: status(signBook=${signBook})}"></div>
+                            </td>
+                            <td>
+                                <div class="dropdown position-relative">
+                                    <button type="button" th:id="'menu-toggle_' + ${signBook.id}" class="btn text-dark" th:title="'Actions ' + ${signBook.subject}" th:data-bs-target="'#menu-' + ${signBook.id}" th:aria-controls="'menu-' + ${signBook.id}" data-bs-toggle="dropdown">
+                                        <i class="fa-solid fa-ellipsis-v"></i>
+                                    </button>
+                                    <ul class="dropdown-menu position-absolute ps-2 pe-2" th:id="'menu-' + ${signBook.id}">
+                                        <li>
+                                            <a th:unless="${(signBook.status != null && signBook.status.name() == 'pending') && statusFilter == 'toSign'}" class="btn btn-transparent text-dark text-left col-12" title="Consulter" role="button" th:href="'/user/signbooks/' + ${signBook.id}">
+                                                <i class="fi fi-rr-eye pr-2"></i> Consulter
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <form th:if="${displayNotif}" th:action="'/user/signrequests/replay-notif/' + ${signRequest.id}" method="post">
+                                                <button type="submit" class="btn btn-transparent text-dark text-left col-12">
+                                                    <i class="fi fi-rr-bullhorn"></i> <span class="d-none d-xxl-inline">Relancer</span>
+                                                </button>
+                                            </form>
+                                        </li>
+                                        <li>
+                                            <a target="_blank" th:if="${signBook.signRequests.size() == 1}" class="btn btn-transparent text-dark text-left col-12" title="Télécharger" role="button"
+                                                th:href="'/user/manage/workflow/' + ${workflow.id} + '/get-last-file/' + ${signBook.signRequests.get(0).id}">
+                                                <i class="fi fi-rr-download pr-2"></i> Télécharger
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a th:if="${signBook.deleted}" class="btn btn-transparent text-dark text-left col-12" th:href="'/user/signbooks/restore/' + ${signBook.id}" role="button" title="Restaurer">
+                                                <i class="fi fi-rr-trash-restore-alt pr-2"></i> Restaurer
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a th:if="${!signBook.hidedBy.contains(user)}" class="btn btn-transparent text-dark text-left col-12" title="Consulter" role="button" th:href="'/user/signbooks/toggle/' + ${signBook.id} + '?statusFilter=' + ${statusFilter}">
+                                                <i class="fi fi-rr-eye-crossed pr-2"></i> Masquer
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a th:if="${!signBook.deleted}" class="btn btn-transparent text-dark text-left col-12" th:href="'#modal-warning-' + ${signBook.id}" role="button" title="Supprimer" data-bs-toggle="modal" th:data-bs-target="'#modal-warning-' + ${signBook.id}">
+                                                <i class="fi fi-rr-trash pr-2"></i> Supprimer
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a th:if="${!signBook.deleted}" class="btn btn-transparent text-dark text-left col-12" th:href="'#modal-warning-' + ${signBook.id}" role="button" title="Supprimer" data-bs-toggle="modal" th:data-bs-target="'#modal-warning-' + ${signBook.id}">
+                                                <i class="fi fi-rr-trash-xmark pr-2"></i> Vider
+                                            </a>
+                                        </li>
+                                    </ul>
+                                </div>
+
+                                <div data-bs-focus="false" class="modal modal-warning fade in" th:id="'modal-warning-' + ${signBook.id}">
+                                    <div class="modal-dialog">
+                                        <div class="modal-content">
+                                            <form th:id="'signBookDel' + ${signBook.id}" th:action="'/user/signbooks/'+ ${signBook.id}" th:method="delete">
+                                                <div class="modal-header">
+                                                    <h2>Attention</h2>
+                                                    <button type="button" class="btn-close" title="Fermer" data-bs-dismiss="modal" aria-label="Close">
+
+                                                    </button>
+                                                </div>
+                                                <div class="modal-body">
+                                                    <div class="alert alert-danger">Confirmez-vous la suppression de cette demande ?</div>
+                                                </div>
+                                                <div class="modal-footer">
+                                                    <button type="button" class="btn btn-secondary float-start" data-bs-dismiss="modal">Non</button>
+                                                    <button type="submit" class="btn btn-danger">Oui</button>
+                                                </div>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+                            </td>
+                        </tr>
+                    </th:block>
+                    </tbody>
+                    <tfoot>
+                    <tr>
+                        <td th:replace="~{fragments/pagination :: pagination}"></td>
+                    </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </div>
+</main>
+<footer th:replace="~{fragments/footer :: footer}"></footer>
+</body>
+</html>

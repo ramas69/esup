@@ -1,0 +1,1172 @@
+import {EventBus} from "../../customs/ui_utils.js?version=@version@";
+import {EventFactory} from "./EventFactory.js?version=@version@";
+import {DataField} from "../../prototypes/DataField.js?version=@version@";
+
+export class PdfViewer extends EventFactory {
+
+    constructor(url, signable, editable, currentStepNumber, forcePageNum, fields, disableAllFields) {
+        super();
+        console.info("Starting PDF Viewer, signable : " + signable);
+        this.timer = null;
+        this.viewed = false;
+        this.url= url;
+        this.interval = null;
+        this.initialOffset = 0;
+        this.pages = [];
+        this.signable = signable;
+        this.editable = editable;
+        this.currentStepNumber = currentStepNumber;
+        this.saveScrolling = 0;
+        this.pageNum = 1;
+        this.annotationDisplay = null;
+        const testUrl = new URL(window.location.href);
+        const hasAnnotation = testUrl.searchParams.has("annotation");
+        if(forcePageNum != null) {
+            this.pageNum = forcePageNum;
+        }
+        let jsFields = [];
+        if(fields) {
+            fields.forEach(function (e){
+                jsFields.push(new DataField(e));
+            });
+        }
+        this.disableAllFields = disableAllFields;
+        this.scale = 1.2;
+        this.zoomStep = 0.1;
+        this.pdfDiv = $("#pdf");
+        this.pdfDoc = null;
+        this.numPages = 1;
+        this.page = null;
+        this.dataFields = jsFields;
+        this.savedFields = new Map();
+        this.events = {};
+        this.rotation = null;
+        this.pageRotation = 0;
+        this.renderedPages = 0;
+        this.renderQueue = [];
+        this.activeRenders = 0;
+        this.maxConcurrentRenders = 5;
+        this.renderedPagesMap = new Map();
+        this.displayedPagesMap = new Map();
+        this.lastWidth = window.innerWidth;
+        this.lastHeight = window.innerHeight;
+        let self = this;
+        $(document).ready(function() {
+            if (!globalThis.pdfjsLib || !Promise.withResolvers) {
+                bootbox.alert("Votre navigateur ne support pas pdfJs pour l’affichage des PDF.<br>Version minimales : Firefox 121, Chrome 119, Safari 17.4", function () {
+                    document.location = "https://www.mozilla.org/fr/firefox/new/"
+                });
+            } else {
+                self.annotationDisplay = globalThis.pdfjsLib.AnnotationMode.DISABLE;
+                if(hasAnnotation) {
+                    self.annotationDisplay = globalThis.pdfjsLib.AnnotationMode.ENABLE_FORMS;
+                }
+                let loadingTask = globalThis.pdfjsLib.getDocument(self.url);
+                loadingTask.promise.then(function(pdf) {
+                    self.startRender(pdf)
+                });
+            }
+        });
+        this.initListeners();
+    }
+
+    initListeners() {
+        $('#zoomin').on('click', e => this.zoomIn());
+        $('#zoomout').on('click', e => this.zoomOut());
+        $('#fullwidth').on('click', e => this.fullWidth());
+        $('#fullheight').on('click', e => this.fullHeight());
+        $('#autototate').on('click', e => this.autoRotate());
+        let self = this;
+        const THRESHOLD = 100;
+        const DEBOUNCE_DELAY = 100;
+        let resizeTimer = null;
+        $(window).on("resize", () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+                const deltaW = Math.abs(w - self.lastWidth);
+                const deltaH = Math.abs(h - self.lastHeight);
+                if (w === self.lastWidth || (deltaW < THRESHOLD && deltaH < THRESHOLD)) return;
+                self.adjustZoom();
+                self.lastWidth = w;
+                self.lastHeight = h;
+            }, DEBOUNCE_DELAY);
+        });
+        $('#page_num').on('change', e => this.scrollToPage(e.target.value));
+        if(localStorage.getItem("scale")) {
+            this.scale = parseFloat(localStorage.getItem("scale"));
+        } else {
+            this.adjustZoom();
+        }
+    }
+
+    restoreScrolling() {
+        let newScrolling = Math.round(this.saveScrolling * this.scale);
+        window.scrollTo({
+            top: newScrolling,
+            left: 0,
+            behavior: 'auto',
+        });
+    }
+
+    listenToSearchCompletion() {
+        let controller = new AbortController();
+        let signal = controller.signal;
+        console.info("listen to search autocompletion");
+        $(".search-completion").each(function () {
+            let serviceName = $(this).attr("search-completion-service-name");
+            let searchType = $(this).attr("search-completion-type");
+            let searchReturn = $(this).attr("search-completion-return");
+            $(this).autocomplete({
+                delay: 500,
+                source: function( request, response ) {
+                    if(request.term.length > 2) {
+                        controller.abort();
+                        controller = new AbortController()
+                        signal = controller.signal;
+                        $.ajax({
+                            url: "/ws-secure/users/search-extvalue?searchType=" + searchType + "&searchString=" + request.term + "&serviceName=" + serviceName + "&searchReturn=" + searchReturn,
+                            dataType: "json",
+                            signal: signal,
+                            data: {
+                                q: request.term
+                            },
+                            success: function (data) {
+                                console.debug("debug - " + "search user " + request.term);
+                                response($.map(data, function (item) {
+                                    return {
+                                        label: item.text,
+                                        value: item.value
+                                    };
+                                }));
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    annotationLinkTargetBlank() {
+        $('.linkAnnotation').each(function (){
+            $(this).children().attr('target', '_blank');
+            $(this).droppable({
+                tolerance: "touch",
+                drop: function( event, ui ) {
+                    if($(ui.draggable).attr("id") != null && ($(ui.draggable).attr("id").includes("cross_") || $($(ui.draggable).attr("id").includes("border_")))) {
+                        $("#border_" + $(ui.draggable).attr("id").split("_")[1]).addClass("cross-warning");
+                    }
+                },
+                over: function( event, ui ) {
+                    if($(ui.draggable).attr("id") != null && ($(ui.draggable).attr("id").includes("cross_") || $($(ui.draggable).attr("id").includes("border_")))) {
+                        $("#border_" + $(ui.draggable).attr("id").split("_")[1]).addClass("cross-warning");
+                    }
+                },
+                out: function( event, ui ) {
+                    if($(ui.draggable).attr("id") != null && ($(ui.draggable).attr("id").includes("cross_") || $($(ui.draggable).attr("id").includes("border_")))) {
+                        $("#border_" + $(ui.draggable).attr("id").split("_")[1]).removeClass("cross-warning");
+                    }
+                }
+            });
+        });
+    }
+
+    annotationLinkRemove() {
+        $('.linkAnnotation').each(function (){
+            $(this).css("opacity", 0);
+            $(this).click(function(e) {
+                e.preventDefault();
+            });
+        });
+    }
+
+    checkCurrentPage(e) {
+        if(this.renderedPages < this.numPages) return;
+        let numPages = this.pdfDoc.numPages;
+        for(let i = 1; i < numPages + 1; i++) {
+            if(e > $("#page_" + i).offset().top - 250) {
+                this.pageNum = i;
+                document.getElementById('page_num').value = this.pageNum;
+                if((this.pageNum === this.numPages || this.numPages === 1) && !this.viewed) {
+                    this.viewed = true;
+                    this.fireEvent("reachEnd", ['ok'])
+                }
+            }
+        }
+    }
+
+    adjustZoom() {
+        const workspaceDiv = document.getElementById('workspace');
+        const workspaceWidth = workspaceDiv ? workspaceDiv.offsetWidth : window.innerWidth;
+        let newScale = Math.round(workspaceWidth / 1000 * 10) / 10;
+        console.info("adjust zoom to workspace width " + workspaceWidth);
+        this.scale = newScale;
+        console.info('zoom in, scale = ' + this.scale);
+        this.fireEvent("scaleChange", ['in']);
+    }
+
+    startRender(pdf) {
+        this.pdfDiv.css('opacity', 0);
+        if(this.pdfDoc == null) {
+            this.pdfDoc = pdf;
+        }
+        this.numPages = this.pdfDoc.numPages;
+        document.getElementById('page_count').textContent = this.pdfDoc.numPages;
+        this.renderedPages = 0;
+        this.pages = [];
+        this.renderQueue = [];
+        this.activeRenders = 0;
+        this.disableScrollBtn();
+        this.resetProgress();
+        $("#pdf-progress-bar").css("opacity", 1);
+        this.startProgress();
+
+
+        for (let i = 1; i <= this.numPages; i++) {
+            this.renderQueue.push(i);
+        }
+        this.processRenderQueue();
+
+        this.refreshTools();
+        this.fireEvent("ready", ['ok']);
+    }
+
+    processRenderQueue() {
+        while (this.activeRenders < this.maxConcurrentRenders && this.renderQueue.length > 0) {
+            const pageNum = this.renderQueue.shift();
+            this.activeRenders++;
+
+            let self = this;
+            this.pdfDoc.getPage(pageNum).then(page =>
+                this.renderTask(page, pageNum).then(function() {
+                    self.activeRenders--;
+                    self.renderedPages++;
+
+                    if(self.renderQueue.length === 0 && self.activeRenders === 0) {
+                        self.initialOffset = parseInt($("#page_1").offset().top);
+                        self.fireEvent("renderFinished", ['ok']);
+                        $(document).trigger("renderFinished");
+                        if(self.pages.length === self.numPages) {
+                            self.stopProgress();
+                            self.postRenderAll();
+                            $("#pdf-progress-bar").css("opacity", 0);
+                            self.enableScrollBtn();
+                        }
+                    } else {
+                        self.processRenderQueue();
+                    }
+                })
+            ).catch(err => {
+                console.error(`Erreur rendu page ${pageNum}:`, err);
+                self.activeRenders--;
+                self.processRenderQueue();
+            });
+        }
+    }
+
+    scrollToPage(num) {
+        let self = this;
+        let page = $("#page_" + num);
+        // self.disableScrollBtn();
+        if(page.length) {
+            let scrollTo = page.offset().top - self.initialOffset;
+            $([document.documentElement, document.body]).animate({
+                scrollTop: scrollTo
+            }, 100, function (){
+                // self.enableScrollBtn();
+            });
+        }
+    }
+
+    enableScrollBtn() {
+        $('#prev').prop('readonly', false);
+        $('#next').prop('readonly', false);
+        $('#page_num').prop('readonly', false);
+    }
+
+    disableScrollBtn() {
+        $('#prev').prop('readonly', true);
+        $('#next').prop('readonly', true);
+        $('#page_num').prop('readonly', true);
+    }
+
+    refreshTools() {
+        document.getElementById('page_num').value = this.pageNum;
+        document.getElementById('zoom').textContent = Math.round(100 * this.scale);
+        if(this.pdfDoc.numPages === 1) {
+            if((this.pageNum === this.numPages || this.numPages === 1) && !this.viewed) {
+                this.viewed = true;
+                this.fireEvent("reachEnd", ['ok']);
+            }
+            this.disableScrollBtn();
+        }
+    }
+
+    renderTask(page, i) {
+        return new Promise((resolve, reject) => {
+            console.info("launch render task scaled to : " + this.scale);
+            let container = document.getElementById(`page_${i}`);
+            if (!container) {
+                container = document.createElement("div");
+                container.id = `page_${i}`;
+                container.setAttribute("page-num", i);
+                container.className = "drop-shadows pdf-page";
+                container.style.marginBottom = `${10 * this.scale}px`;
+                this.insertPageAtCorrectPosition(container, i);
+            } else {
+                container.innerHTML = "";
+                container.style.marginBottom = `${10 * this.scale}px`;
+            }
+            $(container).droppable({
+                drop: (event, ui) => ui.helper.attr("page", i)
+            });
+
+            const browserZoom = this.getBrowserZoom();
+
+            this.pageRotation = page.rotate;
+
+            if(this.rotation == null) {
+                this.rotation = this.pageRotation;
+            }
+
+            const viewport = page.getViewport({
+                scale: this.scale,
+                rotation: this.rotation
+            });
+
+            const dispatchToDOM = false;
+            const eventBus = new EventBus({dispatchToDOM});
+            const pdfPageView = new pdfjsViewer.PDFPageView({
+                eventBus: eventBus,
+                container: container,
+                id: this.pageNum,
+                scale: this.scale,
+                defaultViewport: viewport,
+                useOnlyCssZoom: true,
+                defaultZoomDelay: 0,
+                textLayerMode: 0,
+                annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS
+            });
+
+            pdfPageView.setPdfPage(page);
+            const originalRender = page.render.bind(page);
+            page.render = function() {
+                return { promise: Promise.resolve(), cancel() {} };
+            };
+
+            pdfPageView.draw().then(() => {
+                page.render = originalRender;
+
+                const canvas = container.querySelector('canvas');
+                if (canvas) {
+                    const context = canvas.getContext('2d');
+
+                    canvas.width = Math.floor(viewport.width * browserZoom);
+                    canvas.height = Math.floor(viewport.height * browserZoom);
+                    canvas.style.width = `${Math.floor(viewport.width)}px`;
+                    canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+                    const pageDiv = container.querySelector('.page');
+                    const canvasWrapper = container.querySelector('.canvasWrapper');
+                    if (pageDiv) {
+                        pageDiv.style.width = `${Math.floor(viewport.width)}px`;
+                        pageDiv.style.height = `${Math.floor(viewport.height)}px`;
+                        pageDiv.style.padding = '0';
+                        pageDiv.style.margin = '0';
+                    }
+                    if (canvasWrapper) {
+                        canvasWrapper.style.width = `${Math.floor(viewport.width)}px`;
+                        canvasWrapper.style.height = `${Math.floor(viewport.height)}px`;
+                        canvasWrapper.style.padding = '0';
+                        canvasWrapper.style.margin = '0';
+                        canvasWrapper.style.overflow = 'hidden';
+                    }
+                    container.style.width = `${Math.floor(viewport.width)}px`;
+                    container.style.height = `${Math.floor(viewport.height)}px`;
+                    container.style.overflow = 'hidden';
+
+                    const transform = browserZoom !== 1
+                        ? [browserZoom, 0, 0, browserZoom, 0, 0]
+                        : null;
+
+                    const renderContext = {
+                        canvasContext: context,
+                        transform: transform,
+                        viewport: viewport,
+                        annotationMode: this.annotationDisplay
+                    };
+
+                    return page.render(renderContext).promise.then(() => {
+                        return page.getAnnotations().then(annotations => {
+                            const hasSignatures = annotations.some(ann =>
+                                ann.subtype === 'Widget' && ann.fieldType === 'Sig'
+                            );
+                            if (hasSignatures) {
+                                const sigRenderContext = {
+                                    canvasContext: context,
+                                    transform: transform,
+                                    viewport: viewport,
+                                    annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS,
+                                    annotationCanvasMap: new Map()
+                                };
+                                return page.render(sigRenderContext).promise;
+                            }
+                        });
+                    });
+                }
+            }).then(() => {
+                const annotationLayer = container.querySelector('.annotationLayer');
+                if (annotationLayer) {
+                    annotationLayer.setAttribute("data-main-rotation", this.rotation);
+                    const isPortrait = viewport.width < viewport.height;
+                    if (!isPortrait) {
+                        annotationLayer.style.width = `${Math.floor(viewport.height)}px`;
+                        annotationLayer.style.height = `${Math.floor(viewport.width)}px`;
+                    } else {
+                        annotationLayer.style.width = `${Math.floor(viewport.width)}px`;
+                        annotationLayer.style.height = `${Math.floor(viewport.height)}px`;
+                    }
+                }
+                this.pages.push(page);
+                resolve("ok");
+            }).catch(reject);
+        });
+    }
+
+    insertPageAtCorrectPosition(container, pageNum) {
+        const pdfDivElement = this.pdfDiv[0];
+        const allPages = pdfDivElement.querySelectorAll('.pdf-page');
+
+        let inserted = false;
+        for (let page of allPages) {
+            const currentPageNum = parseInt(page.getAttribute('page-num'));
+            if (currentPageNum > pageNum) {
+                pdfDivElement.insertBefore(container, page);
+                inserted = true;
+                break;
+            }
+        }
+
+        if (!inserted) {
+            pdfDivElement.appendChild(container);
+        }
+    }
+
+    postRenderAll() {
+        for(let i = 0; i < this.numPages; i++) {
+            this.postRender(this.pages[i]);
+        }
+        this.restoreScrolling();
+
+    }
+
+    postRender(page) {
+        this.promiseRenderForm(false, page).then(e => this.promiseRestoreValue());
+        console.groupEnd();
+        this.annotationLinkTargetBlank();
+    }
+
+    promiseRenderForm(isField, page) {
+        return new Promise((resolve, reject) => {
+            page.getAnnotations().then(items => this.renderPdfFormWithFields(items));
+            resolve("Réussite");
+        });
+    }
+
+    promiseToggleFields(enable) {
+        if(this.pdfDoc != null) {
+            for (let i = 1; i < this.pdfDoc.numPages + 1; i++) {
+                this.pdfDoc.getPage(i).then(page => page.getAnnotations().then(items => this.toggleItems(items, enable)));
+            }
+        }
+    }
+
+    toggleItems(items, enable) {
+        console.info("toggle fields " + items.length);
+        for (let i = 0; i < items.length; i++) {
+            if(items[i].fieldName != null) {
+                let inputField = $('input[name=\'' + items[i].fieldName.split(/\$|#|!/)[0] + '\'], textarea[name=\'' + items[i].fieldName.split(/\$|#|!/)[0] + '\']');
+                inputField.prop("disabled", !enable);
+            }
+        }
+    }
+
+    promiseSaveValues() {
+        console.log("save");
+        return new Promise((resolve, reject) => {
+            console.info("launch save values");
+            for (let i = 1; i < this.pdfDoc.numPages + 1; i++) {
+                this.pdfDoc.getPage(i).then(page => page.getAnnotations().then(items => this.saveValues(items)));
+            }
+            resolve();
+        });
+    }
+
+    saveValues(items) {
+        console.log("saving " + items.length + " fields");
+        if(this.dataFields.length > 0) {
+            for (let i = 0; i < this.dataFields.length; i++) {
+                let dataField = this.dataFields[i];
+                let item = items.filter(function (e) {
+                    return e.fieldName != null && e.fieldName === dataField.name
+                })[0];
+                if (item != null && item.fieldName != null) {
+                    this.saveValue(item);
+                } else {
+                    if(this.savedFields.get(dataField.name) == null) {
+                        this.savedFields.set(dataField.name, dataField.defaultValue);
+                    }
+                }
+            }
+        } else {
+            for (let i = 0; i < items.length; i++) {
+                this.saveValue(items[i]);
+            }
+        }
+    }
+
+    saveValue(item) {
+        if(item != null && item.fieldName != null) {
+            let inputName = item.fieldName;
+            let inputField = $("[name='" + $.escapeSelector(inputName) + "']");
+            if (inputField.length > 0) {
+                if (inputField.val() != null) {
+                    if (inputField.is(':checkbox')) {
+                        if (!inputField[0].checked) {
+                            this.savedFields.set(item.fieldName, 'off');
+                        } else {
+                            this.savedFields.set(item.fieldName, 'on');
+                        }
+                        return;
+                    }
+                    if (inputField.is(':radio')) {
+                        let radio = $('input[name=\'' + inputField.attr("name") + '\']');
+                        let self = this;
+                        radio.each(function() {
+                            if ($(this).prop("checked")) {
+                                self.savedFields.set(item.fieldName, $(this).val());
+                            }
+                        });
+                        return;
+                    }
+                    if (inputField.is('select')) {
+                        let value = inputField.val();
+                        this.savedFields.set(item.fieldName, value);
+                        return;
+                    }
+                    let value = inputField.val();
+                    this.savedFields.set(item.fieldName, value);
+                }
+            }
+        }
+    }
+
+    promiseRestoreValue() {
+        if(this.savedFields.size === 0) {
+            this.promiseSaveValues();
+        }
+        for(let i = 1; i < this.pdfDoc.numPages + 1; i++) {
+            this.pdfDoc.getPage(i).then(page => page.getAnnotations().then(items => this.restoreValues(items)));
+        }
+        this.fireEvent("render", ['end']);
+    }
+
+    restoreValues(items) {
+        console.log("set fields " + items.length);
+        for (let i = 0; i < items.length; i++) {
+            if(items[i].fieldName != null) {
+                let inputName = items[i].fieldName.split(/\$|#|!/)[0];
+                let savedValue = this.savedFields.get(items[i].fieldName);
+                let inputField = $('[name="' + inputName + '"]');
+                if (inputField.val() != null) {
+                    if(savedValue != null) {
+                        if (inputField.is(':checkbox')) {
+                            if (savedValue === 'on') {
+                                inputField.prop("checked", true);
+                            } else {
+                                inputField.prop("checked", false);
+                            }
+                            continue;
+                        }
+                        if (inputField.is(':radio')) {
+                            let radio = $('input[name=\'' + inputName + '\'][value=\'' + items[i].buttonValue + '\']');
+                            if (savedValue === radio.val()) {
+                                radio.prop("checked", true);
+                            }
+                            continue;
+                        }
+                        inputField.val(savedValue);
+                        continue;
+                    }
+                }
+                let textareaField = $('textarea[name=\'' + inputName + '\']');
+                if (textareaField.val() != null) {
+                    if (savedValue != null) {
+                        textareaField.val(savedValue);
+                        continue;
+                    }
+                }
+                if (inputField.is('select')) {
+                    $("#" + inputName + " option[value='" + savedValue + "']").prop('selected', true);
+                    inputField.val(savedValue);
+                    continue;
+                }
+                let selectField = $('select[name=\'' + inputName + '\']');
+                if (selectField.val() != null) {
+                    let savedFields = this.savedFields;
+                    $('#' + inputName + ' option').each(function() {
+                        let fieldName = items[i].fieldName;
+                        let value = $(this).val();
+                        if(savedFields.get(fieldName) === value) {
+                            $(this).prop("selected", true);
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    renderPdfFormWithFields(items) {
+        let self = this;
+        let datePickerIndex = 40;
+        console.debug("debug - " + "rending pdfForm items");
+        let signFieldNumber = 0;
+        for (let i = 0; i < items.length; i++) {
+            if(items[i].fieldType === undefined) {
+                if(items[i].title && items[i].title.toLowerCase().includes('sign')) {
+                    signFieldNumber = signFieldNumber + 1;
+                    $('.popupWrapper').remove();
+                }
+                continue;
+            }
+            let inputName = items[i].fieldName.split(/\$|#|!/)[0];
+            let dataField;
+            if(this.dataFields != null && items[i].fieldName != null) {
+                dataField = this.dataFields.filter(obj => {
+                    return obj.name === inputName
+                })[0];
+            }
+            let canvasField = $('section[data-annotation-id=' + items[i].id + '] > canvas');
+            if (canvasField.length) {
+                canvasField.remove();
+            }
+            let inputField = $('section[data-annotation-id=' + items[i].id + '] > input');
+            if (inputField.length) {
+                inputField.addClass("field-type-text");
+                inputField.on('input', function (e) {
+                    clearTimeout(self.timer);
+                    self.timer = setTimeout(e => self.fireEvent("change", ['checked']), 500);
+                });
+                inputField.removeAttr("hidden");
+                if (dataField == null) continue;
+                this.disableInput(inputField, dataField, items[i].readOnly);
+                if (this.disableAllFields) continue;
+                let section = $('section[data-annotation-id=' + items[i].id + ']');
+                inputField.attr('name', inputName);
+                inputField.attr('placeholder', " ");
+                inputField.removeAttr("maxlength");
+                inputField.attr('id', inputName);
+                inputField.attr('title', dataField.description);
+                if (dataField.favorisable && !$("#div_" + inputField.attr('id')).length) {
+                    let sendField = inputField;
+                    $.ajax({
+                        type: "GET",
+                        url: '/ws-secure/users/get-favorites/' + dataField.id,
+                        success: response => this.autocomplete(response, sendField)
+                    });
+                }
+                if (dataField.editable) {
+                    inputField.val(items[i].fieldValue);
+                    if (dataField.defaultValue != null) {
+                        // inputField.attr("es-data", dataField.defaultValue);
+                        inputField.val(dataField.defaultValue);
+                    }
+                    this.enableInputField(inputField, dataField)
+                } else {
+                    inputField.val(items[i].fieldValue);
+                }
+
+                if (dataField.searchServiceName) {
+                    inputField.addClass("search-completion");
+                    inputField.attr("search-completion-service-name", dataField.searchServiceName);
+                    inputField.attr("search-completion-return", dataField.searchReturn);
+                    inputField.attr("search-completion-type", dataField.searchType);
+                }
+
+                if (dataField.type === "number") {
+                    inputField.get(0).type = "number";
+                }
+
+                if (dataField.type === "radio") {
+                    inputField.addClass("field-type-radio");
+                    if (this.isFieldEnable(dataField)) {
+                        if (dataField.required) {
+                            inputField.parent().addClass('required-field');
+                        }
+                    }
+                    inputField.val(items[i].buttonValue);
+                    inputField.attr("id", dataField.name + items[i].buttonValue);
+                    if (dataField.defaultValue === items[i].buttonValue) {
+                        inputField.attr("checked", "checked");
+                        inputField.prop("checked", true);
+                    }
+                    inputField.unbind();
+                    inputField.on('click', e => this.fireEvent("change", ['checked']));
+                }
+                if (dataField.type === 'checkbox') {
+                    inputField.addClass("field-type-checkbox");
+                    inputField.val('on');
+                    if (dataField.defaultValue === 'on') {
+                        inputField.attr("checked", "checked");
+                        inputField.prop("checked", true);
+                    }
+                    inputField.unbind();
+                    inputField.on('click', e => this.fireEvent("change", ['checked']));
+                }
+
+                if (dataField.type === "date") {
+                    datePickerIndex--;
+                    const inputElement = inputField[0];
+
+                    const picker = new tempusDominus.TempusDominus(inputElement, {
+                        localization: {
+                            today: 'Aller à aujourd\'hui',
+                            clear: 'Effacer la sélection',
+                            close: 'Fermer le sélecteur',
+                            selectMonth: 'Sélectionner le mois',
+                            previousMonth: 'Mois précédent',
+                            nextMonth: 'Mois suivant',
+                            selectYear: 'Sélectionner l\'année',
+                            previousYear: 'Année précédente',
+                            nextYear: 'Année suivante',
+                            selectDecade: 'Sélectionner la décennie',
+                            previousDecade: 'Décennie précédente',
+                            nextDecade: 'Décennie suivante',
+                            previousCentury: 'Siècle précédent',
+                            nextCentury: 'Siècle suivant',
+                            pickHour: 'Choisir l\'heure',
+                            incrementHour: 'Augmenter l\'heure',
+                            decrementHour: 'Diminuer l\'heure',
+                            pickMinute: 'Choisir les minutes',
+                            incrementMinute: 'Augmenter les minutes',
+                            decrementMinute: 'Diminuer les minutes',
+                            pickSecond: 'Choisir les secondes',
+                            incrementSecond: 'Augmenter les secondes',
+                            decrementSecond: 'Diminuer les secondes',
+                            toggleMeridiem: 'Basculer AM/PM',
+                            selectTime: 'Sélectionner l\'heure',
+                            selectDate: 'Sélectionner la date',
+                            locale: 'fr',
+                            startOfTheWeek: 1,
+                            format: 'dd/MM/yyyy',
+                            toggleAriaLabel: 'Modifier la date',
+                        },
+                        display: {
+                            icons: {
+                                time: 'fi fi-rr-clock',
+                                date: 'fi fi-rr-calendar-day',
+                                up: 'fi fi-rr-angle-small-up',
+                                down: 'fi fi-rr-angle-small-down',
+                                previous: 'fi fi-rr-angle-small-left',
+                                next: 'fi fi-rr-angle-small-right',
+                                today: 'fi fi-rr-calendar-check',
+                                clear: 'fi fi-rr-empty-set',
+                                close: 'fi fi-rr-check'
+                            },
+                            components: {
+                                calendar: true,
+                                date: true,
+                                month: true,
+                                year: true,
+                                decades: false,
+                                clock: false,
+                                hours: false,
+                                minutes: false,
+                                seconds: false
+                            },
+                            toolbarPlacement: 'bottom',
+                            buttons: {
+                                today: true,
+                                clear: true,
+                                close: true
+                            }
+                        }
+                    });
+
+                    inputField.on("focus", function () {
+                        section.css("z-index", datePickerIndex + 2000);
+                    });
+                    inputField.on("focusout", function () {
+                        section.css("z-index", 4);
+                    });
+
+                    inputElement.addEventListener('change', (e) => {
+                        this.fireEvent("change", ['date']);
+                    });
+                }
+
+                if (dataField.type === "time") {
+                    datePickerIndex--;
+                    const inputElement = inputField[0];
+
+                    const picker = new tempusDominus.TempusDominus(inputElement, {
+                        localization: {
+                            locale: 'fr',
+                            format: 'HH:mm',
+                        },
+                        stepping: 5,
+                        display: {
+                            viewMode: 'clock',
+                            icons: {
+                                time: 'fa fa-clock',
+                                date: 'fi fi-rr-calendar-day',
+                                up: 'fa fa-chevron-up',
+                                down: 'fa fa-chevron-down',
+                                previous: 'fa fa-chevron-left',
+                                next: 'fa fa-chevron-right',
+                                today: 'fi fi-rr-calendar-check',
+                                clear: 'fa fa-trash-alt',
+                                close: 'fa fa-check'
+                            },
+                            components: {
+                                calendar: false,
+                                date: false,
+                                month: false,
+                                year: false,
+                                decades: false,
+                                clock: true,
+                                hours: true,
+                                minutes: true,
+                                seconds: false
+                            },
+                            toolbarPlacement: 'bottom',
+                            buttons: {
+                                today: true,
+                                clear: true,
+                                close: true
+                            }
+                        }
+                    });
+
+                    inputField.on("focus", function () {
+                        section.css("z-index", datePickerIndex + 2000);
+                    });
+                    inputField.on("focusout", function () {
+                        section.css("z-index", datePickerIndex);
+                    });
+
+                    inputElement.addEventListener('change', (e) => {
+                        this.fireEvent("change", ['time']);
+                    });
+                }
+            }
+
+            inputField = $('section[data-annotation-id=' + items[i].id + '] > textarea');
+            if (inputField.length) {
+                inputField.addClass("field-type-textarea");
+                inputField.on('input', function(e) {
+                    clearTimeout(self.timer);
+                    self.timer = setTimeout(e => self.fireEvent("change", ['checked']), 500);
+                });
+                inputField.removeAttr("hidden");
+                if(dataField == null) continue;
+                this.disableInput(inputField, dataField, items[i].readOnly);
+                if(this.disableAllFields) continue;
+                let sendField = inputField;
+                if (dataField.favorisable) {
+                    $.ajax({
+                        type: "GET",
+                        url: '/ws-secure/users/get-favorites/' + dataField.id,
+                        success: response => this.autocomplete(response, sendField)
+                    });
+                }
+                inputField.attr('name', inputName);
+                inputField.attr('placeholder', " ");
+                inputField.removeAttr("maxlength");
+                inputField.attr('id', inputName);
+                if (this.isFieldEnable(dataField)) {
+                    if(dataField.defaultValue != null) {
+                        inputField.val(dataField.defaultValue);
+                    }
+                    this.enableInputField(inputField, dataField)
+                }
+            }
+
+            inputField = $('section[data-annotation-id=' + items[i].id + '] > select');
+            if (inputField.length) {
+                inputField.addClass("field-type-select");
+                inputField.on('change', e => this.fireEvent("change", ['checked']));
+                if(dataField == null) continue;
+                this.disableInput(inputField, dataField, items[i].readOnly);
+                inputField.removeAttr("hidden");
+                if(this.disableAllFields) continue;
+                inputField.removeAttr('size');
+                inputField.attr('name', inputName);
+                inputField.attr('id', inputName);
+                if (dataField.editable) {
+                    inputField.val(dataField.defaultValue);
+                    this.enableInputField(inputField, dataField)
+                }
+            }
+        }
+        console.debug("debug - " + ">>End compute field");
+        $(".annotationLayer").each(function() {
+            $(this).removeClass("d-none");
+        });
+        this.listenToSearchCompletion();
+    }
+
+    isFieldEnable(dataField) {
+        return dataField.editable && !dataField.readOnly;
+    }
+
+    enableInputField(inputField, dataField) {
+        if (!dataField.required) {
+            inputField.prop('required', false);
+            inputField.removeClass('required-field');
+        } else {
+            inputField.prop('required', true);
+            inputField.addClass('required-field');
+        }
+        if (!dataField.readOnly) {
+            inputField.prop('disabled', false);
+            inputField.removeClass('disabled-field disable-selection');
+        }
+        inputField.attr('title', dataField.description);
+    }
+
+    disableInput(inputField, dataField, readOnly) {
+        if (readOnly || dataField == null || dataField.readOnly || this.disableAllFields || !this.isFieldEnable(dataField)) {
+            inputField.addClass('disabled-field disable-selection');
+            inputField.prop('disabled', true);
+            inputField.prop('required', false);
+            inputField.parent().addClass('disable-div-selection');
+        }
+    }
+
+    prevPage() {
+        this.fireEvent("beforeChange", ['prev']);
+        if (!this.isFirstPage()) {
+            this.pageNum--;
+        }
+        this.scrollToPage(this.pageNum);
+        return true;
+    }
+
+    nextPage() {
+        if (this.isLastPage()) {
+            return false;
+        }
+        this.pageNum++;
+        this.scrollToPage(this.pageNum);
+        return true;
+    }
+
+    isFirstPage() {
+        return this.pageNum <= 1;
+    }
+
+    isLastPage() {
+        return this.pageNum >= this.numPages;
+    }
+
+    zoomInit(e) {
+        this.scale = 1.2;
+        console.info('zoom in, scale = ' + this.scale);
+        this.fireEvent("scaleChange", ['in']);
+    }
+
+    zoomIn(e) {
+        const workspaceDiv = document.getElementById('workspace');
+        const workspaceWidth = workspaceDiv ? workspaceDiv.offsetWidth : window.innerWidth;
+        let newScale = Math.round(workspaceWidth / 600 * 10) / 10 - .1;
+        if (this.scale >= newScale) {
+            return;
+        }
+        this.saveScrolling = Math.round(window.scrollY / this.scale);
+        this.scale = Math.round((this.scale + this.zoomStep) * 1000) / 1000;
+        console.info('zoom in, scale = ' + this.scale);
+        this.fireEvent("scaleChange", ['in']);
+    }
+
+    zoomOut(e) {
+        if (this.scale <= 0.2) {
+            return;
+        }
+        this.scale = Math.round((this.scale - this.zoomStep) * 1000) / 1000;
+        console.info('zoom out, scale = ' + this.scale);
+        this.fireEvent("scaleChange", ['out']);
+    }
+
+
+    fullWidth() {
+        const workspaceDiv = document.getElementById('workspace');
+        const workspaceWidth = workspaceDiv ? workspaceDiv.offsetWidth : window.innerWidth;
+        let newScale = Math.round(workspaceWidth / 600 * 10) / 10 - .1;
+        console.info("full width " + newScale);
+        if (newScale !== this.scale) {
+            this.scale = newScale;
+            console.info('zoom in, scale = ' + this.scale);
+            this.fireEvent("scaleChange", ['in']);
+        }
+    }
+
+    fullHeight() {
+        console.info("full height " + window.innerHeight);
+        let newScale = (Math.round((window.innerHeight - 200) / 100) / 10) - 0.1;
+        if (newScale !== this.scale) {
+            this.scale = newScale;
+            console.info('zoom in, scale = ' + this.scale);
+            this.fireEvent("scaleChange", ['in']);
+        }
+    }
+
+    autoRotate() {
+        console.info('rotate left');
+        if (this.rotation === 0) {
+            this.rotation = this.pageRotation;
+        } else {
+            this.rotation = 0;
+        }
+        let autorotatebtn = $("#autototate");
+        autorotatebtn.toggleClass("btn-light btn-dark");
+        autorotatebtn.toggleClass("btn-outline-dark border-dark");
+        autorotatebtn.children().toggleClass("fi-rr-navigation fi-rr-compass-north")
+        this.startRender()
+        this.fireEvent("rotate", ['left']);
+    }
+
+    autocomplete(response, inputField) {
+        let id = inputField.attr('id');
+        let div = "<div class='custom-autocompletion' id='div_" + id +"'></div>";
+        $(div).insertAfter(inputField);
+        inputField.autocomplete({
+            delay: 500,
+            source: response,
+            appendTo: "#div_" + id,
+            minLength:0
+        }).bind('focus', function(){ $(this).autocomplete("search"); } );
+    }
+
+    checkForm() {
+        return new Promise((resolve, reject) => {
+            let formData = new Map();
+            console.info("check data name");
+            let self = this;
+            let resolveOk = "ok";
+            let warningFields = [];
+            $(self.dataFields).each(function (e, item) {
+                let savedField = self.savedFields.get(item.name)
+                formData[item.name] = savedField;
+                if (item.required && self.isFieldEnable(item) &&
+                    (!savedField || (savedField === "off" && item.type === "checkbox"))) {
+                    let addWarning = true;
+                    for(let i = 0; i < warningFields.length; i++) {
+                        if(warningFields[i].name === item.name) {
+                            addWarning = false;
+                        }
+                    }
+                    if(addWarning) {
+                        warningFields.push($(this)[0]);
+                    }
+                }
+            });
+            if (warningFields.length > 0) {
+                warningFields.sort((a, b) => a.compareByPage(b))
+                let text = "Certain champs requis n'ont pas été remplis dans ce formulaire<ul>";
+                if (warningFields.length < 2 && warningFields[0].name != null) {
+                    if (warningFields[0].description != null && warningFields[0].description !== "") {
+                        text = "Le champ " + warningFields[0].description + " n'est pas rempli en page " + warningFields[0].page;
+                    } else {
+                        text = "Le champ " + warningFields[0].name + " n'est pas rempli en page " + warningFields[0].page;
+                    }
+                } else {
+                    warningFields.forEach(function (field) {
+                        if (field.description != null && field.description !== "") {
+                            text += "<li>" + field.description;
+                            if(field.page != null) {
+                                text += " (en page " + (field.page + 1) + ")";
+                            }
+                            text +="</li>";
+                        } else {
+                            text += "<li>" + field.name;
+                            if(field.page != null) {
+                                text += " (en page " + (field.page + 1) + ")";
+                            }
+                            text +="</li>";
+                        }
+                    });
+                }
+                text += "</ul>"
+                bootbox.alert(text, function () {
+                    let field = $('#' + warningFields[0].name);
+                    setTimeout(function () {
+                        self.focusField(field)
+                    }, 100);
+                });
+                resolveOk = $(this)[0].name;
+                $('#sendModal').modal('hide');
+            }
+            resolve(resolveOk);
+        });
+    }
+
+    focusField(field) {
+        if(field.attr("type") === "radio") {
+            this.highlightRadio(field);
+        }
+        field.focus();
+        let offset = field.offset();
+        if(offset != null) {
+            $('html, body').animate({
+                scrollTop: offset.top - 170,
+                scrollLeft: offset.left
+            });
+        }
+    }
+
+    highlightRadio(field) {
+        $("[name='" + field.attr('name') + "']").each(function() {
+            let radio = $(this);
+            let i = 0;
+            let flashInterval = setInterval(
+                function() {
+                    radio.toggleClass('highlight');
+                    if(i > 4) {
+                        clearInterval(flashInterval);
+                        radio.removeClass('highlight');
+                    }
+                    i++;
+                },
+                1000
+            );
+        });
+    }
+
+    startProgress() {
+        let self = this;
+        this.interval = setInterval(function() {
+            let progress = Math.round(self.renderedPages / self.numPages * 100)
+            $(".progress-bar")
+                .css("width", progress + "%")
+                .attr("aria-valuenow", progress)
+                .text("Chargement de la page " + self.renderedPages + "/" + self.numPages);
+
+        }, 100);
+    }
+
+    stopProgress(){
+        $(".progress-bar").css("width","100%").attr("aria-valuenow", 100).text("Chargement terminé");
+        clearInterval(this.interval);
+    }
+
+    resetProgress() {
+        $(".progress-bar").css("width","0%").attr("aria-valuenow", 0);
+        clearInterval(this.interval);
+    }
+
+    getBrowserZoom() {
+        return window.devicePixelRatio || 1;
+    }
+}

@@ -1,0 +1,334 @@
+global:
+    root-url: https://esup-signature.univ-ville.fr
+    domain: univ-ville.fr
+    nexu-url: http://localhost:9795
+    hide-wizard: false
+    hide-auto-sign: false
+    hide-send-sign-request: false
+    hide-wizard-except-roles:
+    hide-auto-sign-except-roles:
+    hide-send-sign-except-roles:
+    #   archive-uri: smb://serveur_fichier/archives
+    #   delay-before-cleaning : 0
+    enable-su: false
+    enable-splash: true
+    application-email: esup.signature@univ-ville.fr
+    hours-before-refresh-notif: 24
+    share-mode: 1
+    return-to-home-after-sign: true
+    infinite-scrolling: true
+    signed-suffix: "_signé"
+    naming-template: "[title]"
+    enable-scheduled-cleanup: false
+    trash-keep-delay: -1
+    disable-cert-storage: false
+    nb-days-before-deleting: -1
+    nb-days-before-warning: -1
+    enable-captcha: false
+    max-upload-size: 62428800
+    pdf-only: false
+    seal-all-docs: false
+#    rest-ext-value-url: http://api.univ-ville.fr
+    send-postit-by-email: false
+    send-creation-mail-to-viewers: false
+    sms-required: false
+    file-name-spaces-replace-by: " "
+    csv-quote: "\""
+    csv-separator: ";"
+    otp-validity: 10
+#    authorized-sign-types: imageStamp, nexuCert
+#    shib-users-domain-white-list:
+#    forced-externals-domain-list:
+    export-attachements: true
+    external-signature-params:
+        add-watermark: false
+        add-extra: true
+        extra-type: false
+        extra-name: false
+        extra-date: true
+        extra-on-top: true
+#        extra-text: ""
+    french-phone-number-only: false
+    external-can-edit: false
+    search-for-external-users: false
+    seal-for-externals: false
+    seal-authorized-for-signed-files: false
+    hide-hidden-visa: false
+#    test-email: toto@univ-ville.fr
+
+#tomcat:
+#    ajp:
+#        port: 6009
+
+info:
+    app:
+        name: esup-signature
+        description: Instance de production
+    tags:
+        environment: PROD
+
+management:
+    health:
+        ldap:
+            enabled: false
+    endpoints:
+        jmx:
+            exposure:
+                include: '*'
+        web:
+            exposure:
+                include: '*'
+    endpoint:
+        health:
+            show-details: ALWAYS
+
+spring:
+    cache:
+        type: caffeine
+        cache-names: ldapLightCache
+        caffeine:
+            spec: maximumSize=1000,expireAfterWrite=24h
+    session:
+        timeout: 30m
+    threads:
+        virtual:
+            enabled: true
+    datasource:
+        driver-class-name: org.postgresql.Driver
+        url: jdbc:postgresql://localhost:5432/esupsignature
+        password: esup
+        username: esupsignature
+        jdbc-url: ${spring.datasource.url}
+        hikari:
+            auto-commit: false
+        tomcat:
+            validation-query: SELECT 1;
+    jpa:
+        hibernate:
+            ddl-auto: update
+        properties:
+            hibernate:
+                jdbc:
+                    lob:
+                        non_contextual_creation: true
+        show-sql: false
+        open-in-view: false
+    ldap:
+        base: dc=univ-ville,dc=fr
+        password: ldap-password
+        urls: ldap://ldap.univ-ville.fr
+        username: cn=consult,dc=univ-ville,dc=fr
+    mail:
+        host: smtp.univ-ville.fr
+    messages:
+        basename: i18n/messages
+        encoding: UTF-8
+        fallback-to-system-locale: false
+    data:
+        ldap:
+            repositories:
+                enabled: false
+#    security:
+#        oauth2:
+#          client:
+#              provider:
+#                cas:
+#                    issuer-uri: https://cas.univ-ville.fr/oidc
+
+## Exemple france connect
+#        oauth2:
+#            client:
+#                registration:
+#                    franceconnect:
+#                        provider: franceconnect
+#                        authorization-grant-type: authorization_code
+#                        client-id: xxxxxx
+#                        client-secret: xxxxxx
+#                        scope:
+#                            - openid
+#                            - family_name
+#                            - given_name
+#                            - email
+#                provider:
+#                    franceconnect:
+#                        issuer-uri: https://fcp-low.sbx.dev-franceconnect.fr/api/v2
+#    servlet:
+#        multipart:
+#            enabled: true
+#            max-file-size: 1280KB
+#            max-request-size: 1280KB
+#            resolve-lazily: true
+    thymeleaf:
+        cache: false
+        encoding: UTF-8
+        mode: HTML
+        servlet:
+            produce-partial-output-while-processing: false
+    web:
+        resources:
+            cache:
+                cachecontrol:
+                    max-age: 1d
+                    cache-public: true
+            static-locations: classpath:/static
+            chain:
+                enabled: true
+                strategy:
+                    content:
+                        enabled: true
+                        paths: /**
+    mvc:
+        static-path-pattern: /**
+
+ldap:
+    search-base: ou=people
+    user-object-classes: inetOrgPerson
+    group-object-classes: groupOfNames
+    ou-object-classes: organizationalUnit
+    alias-object-classes: nisMailAlias
+    users-search-filter: (&(|(displayName={0}*)(cn={0}*)(uid={0})(mail={0}*))(mail=*))
+    group-search-base: ou=groups
+    group-search-filter: member={0}
+    all-groups-search-filter: cn=*{0}
+    all-aliases-search-filter: (mail={0})
+    user-id-search-filter: (uid={0})
+    user-eppn-search-filter: (eduPersonPrincipalName={0})
+    user-mail-search-filter: (mail={0})
+    ou-search-filter: (supannCodeEntite={0})
+    member-search-filter: (&(uid={0})({1}))
+    members-of-group-search-filter: memberOf=cn={0},ou=groups,dc=univ-ville,dc=fr
+    eppn-left-part-search-filter:
+    mapping-filters-groups:
+        student : "(eduPersonAffiliation:=student)"
+        staff : "(eduPersonAffiliation:=staff)"
+        affiliate : "(eduPersonAffiliation:=affiliate)"
+
+mail:
+    from: no-reply.esup-signature@univ-ville.fr
+
+sms:
+    enable-sms : false
+#    service-name: SMSU
+#    url: https://smsu-api.univ-ville.fr/
+#    username: sms-account
+#    password: sms-password
+
+dss:
+    cache-data-source-driver-class-name: org.hsqldb.jdbc.JDBCDriver
+    cache-data-source-url: jdbc:hsqldb:mem:cachedb
+    cache-password:
+    cache-username: sa
+    default-validation-policy: policy/constraint.xml
+    server-signing-keystore-filename: validate_service.p12
+    server-signing-keystore-password: password
+    server-signing-keystore-type: PKCS12
+    tsp-servers:
+        - http://timestamp.sectigo.com/qualified
+        - http://tsa.belgium.be/connect
+    lotl-country-code: EU
+    lotl-url: https://ec.europa.eu/tools/lotl/eu-lotl.xml
+    oj-url: https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=uriserv:OJ.C_.2019.276.01.0001.01.ENG
+    root-url-in-tl-browser: https://eidas.ec.europa.eu/efda/tl-browser/#/screen
+    country: FR
+    state-or-province: Région
+    postal-code: XXXXX
+    locality: Ville
+    check-revocation-for-untrusted-chains: false
+    multi-thread-tl-validation: true
+    accept-signature-field-overlap: false
+
+fs:
+#    smb-login: esup-signature
+#    smb-password: password
+#    smb-test-uri: smb://smb.univ-ville.fr
+    vfs-test-uri: /tmp
+#    cmis-test-uri: https://esup-signature.univ-ville.fr/nuxeo
+#    cmis-login: Administrator
+#    cmis-password: Administrator
+#    cmis-respository-id: default
+#    cmis-root-path: /default-domain/workspaces
+
+pdf:
+    convert-to-pdf-a: true
+    pdf-a-level: 2
+    path-to-g-s: /usr/bin/gs
+    path-to-fonts : /usr/share/fonts
+    pdf-to-image-dpi: 72
+
+security:
+    cas:
+        service: https://esup-signature.univ-ville.fr/login/cas
+        title: Compte Université (CAS)
+        url: https://cas.univ-ville.fr
+#    shib:
+#        credentials-request-header: MEMBER
+#        idp-url: https://idp.univ-ville.fr
+#        principal-request-header: REMOTE_USER
+#        title: Compte d’un autre établissement (Shibboleth)
+#        domains-white-list-url: https://eduspot.renater.fr/eduspot/whitelist-eduspot.txt
+    web:
+#        group-to-role-filter-pattern: for.esup-signature.role.(\w*)
+        mapping-groups-roles:
+            for.esup-signature.admin: ROLE_ADMIN
+            for.esup-signature.user: ROLE_USER
+        ws-access-authorize-ips:
+        actuators-access-authorize-ips:
+        jwt-ws-authorized-audiences: esup-signature
+#        group-mapping-spel:
+#            for.esup-signature.user: "true"	
+
+server:
+    servlet:
+        session:
+            tracking-modes: COOKIE
+    error:
+        include-stacktrace: always
+    port: 8080
+    tomcat:
+        mbeanregistry:
+            enabled: true
+        remoteip:
+            protocol-header: X-Forwarded-Proto
+            remote-ip-header: X-Forwarded-For
+#            internal-proxies: 192\\.168\\.\\d{1,3}\\.\\d{1,3}
+        basedir: ./temp
+        max-swallow-size: -1
+sign:
+    aes-key : "0000000000000000"
+    cades-digest-algorithm: SHA256
+    cades-signature-level: CAdES_BASELINE_LTA
+#    container-type: ASiC_E
+    default-signature-form: XAdES
+    pades-digest-algorithm: SHA256
+    pades-signature-level: PAdES_BASELINE_LTA
+    password-timeout: 60000
+    signature-packaging: DETACHED
+    xades-digest-algorithm: SHA256
+    xades-signature-level: XAdES_BASELINE_LTA
+    sign-with-expired-certificate: false
+
+logging:
+    file.name: logs/esup-signature.log
+    pattern:
+        console: "%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5level) %clr(${PID:- }){magenta} %highlight(%X{userId:-system}){cyan} %yellow([%15.15t]) %100clr(%C{1}.%method\\(%file:%line\\)){cyan} %clr(:) %m%n%wEx"
+        file: "%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5level) %clr(${PID:- }){magenta} %highlight(%X{userId:-system}){cyan} %yellow([%15.15t]) %100clr(%C{1}.%method\\(%file:%line\\)){cyan} %clr(:) %m%n%wEx"
+    level:
+        root: info
+        org.esupportail.esupsignature: info
+        org.verapdf: error
+        org.apache.pdfbox: error
+        org.apache.fop: error
+        eu.europa.esig.dss: error
+#        org.springframework.web.filter.CommonsRequestLoggingFilter: error
+#    config: classpath:logback-prod.xml
+
+springdoc:
+    api-docs:
+        enabled: true
+        path: /api-docs
+    swagger-ui:
+        enabled: true
+        supported-submit-methods: []
+        path: /swagger-ui.html
+    packages-to-scan: org.esupportail.esupsignature.web.ws, org.esupportail.esupsignature.web.wsjwt
+    show-actuator: true

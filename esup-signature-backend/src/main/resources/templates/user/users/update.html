@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="fr" xmlns:th="http://www.thymeleaf.org">
+<!--/*@thymesVar id="user" type="org.esupportail.esupsignature.entity.User"*/-->
+<head th:replace="~{fragments/head-full :: head}"></head>
+<script th:inline="javascript" type="module" th:if="${globalProperties.enableHelp}">
+    import {UserParamsHelp} from '/js/modules/help/UserParamsHelp.js?version=@[(${versionApp})]@';
+    let help = new UserParamsHelp([[${myUiParams.get(T(org.esupportail.esupsignature.entity.enums.UiParams).userParamsHelp)}]], [[${#authorization.expression('hasRole(''ROLE_OTP'')')}]]);
+    help.autoStart();
+</script>
+<script th:inline="javascript" type="module">
+    import {UserUi} from '/js/modules/ui/users/UserUi.js?version=@[(${versionApp})]@';
+    new UserUi([[${user.firstname + ' ' + user.name}]], [[${user.favoriteSignRequestParams}]], [[${signImages}]]);
+</script>
+<body>
+<header th:replace="~{fragments/nav :: nav}"></header>
+<main role="main">
+    <div class="wrapper">
+        <nav th:replace="~{fragments/sides/side-user :: side-user}"></nav>
+        <nav id="breadcrumb" aria-label="breadcrumb" class="breadcrumb-nav">
+            <ol id="breadcrumb-ol" class="breadcrumb">
+                <li class="breadcrumb-item active">Paramètres :
+                    <span th:text="${authUser.firstname} + ' ' + ${authUser.name}"></span></li>
+            </ol>
+        </nav>
+        <div id="content" class="content">
+            <div id="floatButtons" class="fixed-action-simple-btn">
+                <a id="saveButton" class="btn-floating btn-lg bg-success">
+                    <i class="fi fi-rr-disk fa-2xl" style="margin-top: 10px;"></i>
+                </a>
+            </div>
+            <form id="userParamsForm" th:object="${authUser}" th:action="'/' + ${user.userType.name() == 'external' ? 'otp' : 'user'} + '/users?' + ${_csrf.parameterName} + '=' + ${_csrf.token}" enctype="multipart/form-data" th:method="'put'">
+                <input type="hidden" name="id" th:value="${authUser.id}"/>
+                <input type="hidden" id="sign-request-params" name="signRequestParamsJsonString" />
+                <div class="alert rounded-3 border-secondary-subtle mb-1 col-lg-11 m-2">
+                    <h5>Paramètres généraux</h5>
+                    <div class="form-check form-switch form-switch-md">
+                        <input id="returnToHomeAfterSign" class="form-check-input" type="checkbox" name="returnToHomeAfterSign" th:checked="${(user.returnToHomeAfterSign != null && user.returnToHomeAfterSign) || (user.returnToHomeAfterSign == null && globalProperties.returnToHomeAfterSign)}">
+                        <label class="form-check-label" for="returnToHomeAfterSign">Retourner à l’accueil après chaque signature</label>
+                    </div>
+                    <div id="emailAlertFrequency" th:unless="${user.userType.name() == 'external'}">
+                        <label class="col-form-label" for="emailAlertFrequency_id"> Fréquence
+                            d'alerte
+                            <button data-bs-target="#collapseHelpEmailAlertFrequency" data-bs-toggle="collapse"
+                                    type="button" class="btn btn-sm btn-transparent">
+                                <span class="fa-solid fa-info-circle text-info"></span>
+                            </button>
+                            <div class="collapse" id="collapseHelpEmailAlertFrequency">
+                                <div class="alert alert-info">
+                                    <small>Vous pouvez choisir une fréquence pour les alertes</small>
+                                </div>
+                            </div>
+                        </label>
+                        <select class="slim-select-simple" id="emailAlertFrequency_id" name="emailAlertFrequency"
+                                size="1">
+                            <option data-placeholder="true" value="">Choisir votre préférence d'alerte</option>
+                            <th:block th:each="emailAlertFrequency : ${emailAlertFrequencies}">
+                                <option th:if="${emailAlertFrequency == user.emailAlertFrequency}"
+                                        selected="selected" th:value="${emailAlertFrequency}"
+                                        th:text="#{'user.emailAlertFrequency.' + ${emailAlertFrequency}}"></option>
+                                <option th:unless="${emailAlertFrequency == user.emailAlertFrequency}"
+                                        th:value="${emailAlertFrequency}"
+                                        th:text="#{'user.emailAlertFrequency.' + ${emailAlertFrequency}}"></option>
+                            </th:block>
+                        </select>
+                    </div>
+                    <div class="form-group d-none" id="emailAlertHourDiv" th:unless="${user.userType.name() == 'external'}">
+                        <label class="col-form-label" for="emailAlertHour"> Heure d’alerte
+                        </label>
+                        <select class="slim-select-simple" name="emailAlertHour" id="emailAlertHour">
+                            <option th:each="i : ${#numbers.sequence(0, 23)}" th:value="${i}" th:text="${i} + ':00'" th:selected="${i==authUser.emailAlertHour}"></option>
+                        </select>
+                    </div>
+                    <div class="form-group d-none" id="emailAlertDayDiv" th:unless="${user.userType.name() == 'external'}">
+                        <label class="col-form-label" for="emailAlertDay"> Jour de l’alerte</label>
+                        <select class="slim-select-simple" id="emailAlertDay" name="emailAlertDay">
+                            <th:block th:each="emailAlertDay : ${daysOfWeek}" var="emailAlertDay">
+                                <option th:if="${emailAlertDay == user.emailAlertDay}" selected="selected"
+                                        th:value="${emailAlertDay}"
+                                        th:text="#{'user.emailAlertDay.' + ${emailAlertDay}}"></option>
+                                <option th:unless="${emailAlertDay == user.emailAlertDay}"
+                                        th:value="${emailAlertDay}"
+                                        th:text="#{'user.emailAlertDay.' + ${emailAlertDay}}"></option>
+                            </th:block>
+                        </select>
+                    </div>
+                    <div class="form-group mt-3 mb-3">
+                        <label for="csvToken">Token d'accès API</label>
+                        <div class="input-group">
+                            <input disabled id="csvToken" class="form-control" type="text" th:field="*{accessToken}" value="">
+                            <button id="refresh-token" data-bs-toggle="modal" data-bs-target="#accessTokenModal" type="button" class="btn border-light-subtle" title="Actualiser le token"><i class="fa-solid fa-arrows-rotate"></i></button>
+                        </div>
+                    </div>
+                </div>
+                <div class="alert rounded-3 border-secondary-subtle mb-1 col-lg-11 m-2">
+                    <h5>Images de ma signature</h5>
+                    <div id="signImageForm">
+                        <div class="row">
+                            <div id="mySigns" class="col-12 col-xxl-4 mb-2 text-center">
+                                <label>Mes signatures</label>
+                                <table class="table table-borderless table-striped">
+                                    <thead class="table-secondary">
+                                    <tr>
+                                        <th class="text-left">Aperçu</th>
+                                        <th class="text-left">Préférée</th>
+                                        <th>Supprimer</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr>
+                                        <td class="text-left w-100" style="position: relative;height: 74px;" >
+                                            <img class="thumbnail" th:src="'/ws-secure/users/get-default-paraphe'"  alt="Image avec paraphe"/>
+                                        </td>
+                                        <td>
+                                            <a th:href="'/'+${user.userType.name() == 'external' ? 'otp' : 'user'}+'/users/set-default-sign-image/999997'" role="button" class="btn btn-sm btn-transparent" th:classappend="${user.defaultSignImageNumber == 999997} ? 'text-warning' : 'text-secondary'">
+                                                <i class="fa-solid fa-star"></i>
+                                            </a>
+                                        </td>
+                                        <td>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td class="text-left w-100" style="position: relative;height: 74px;" >
+                                            <img class="thumbnail" th:src="'/ws-secure/users/get-default-image'"  alt="Image avec nom prénom"/>
+                                        </td>
+                                        <td>
+                                            <a th:href="'/'+${user.userType.name() == 'external' ? 'otp' : 'user'}+'/users/set-default-sign-image/999998'" role="button" class="btn btn-sm btn-transparent" th:classappend="${user.defaultSignImageNumber == 999998} ? 'text-warning' : 'text-secondary'">
+                                                <i class="fa-solid fa-star"></i>
+                                            </a>
+                                        </td>
+                                        <td>
+                                        </td>
+                                    </tr>
+                                    <th:block th:each="signImageId, iterator : ${userImagesIds}">
+                                        <tr>
+                                            <td class="text-left w-100" style="position: relative;height: 74px;" >
+                                                <img th:id="'sign-image-' + ${iterator.index}" class="thumbnail" th:src="'/ws-secure/users/get-sign-image/' + ${signImageId}"  th:alt="'Image de la signature ' + ${iterator.index}"/>
+                                            </td>
+                                            <td>
+                                                <a th:href="'/'+${user.userType.name() == 'external' ? 'otp' : 'user'}+'/users/set-default-sign-image/' + ${iterator.index}" role="button" class="btn btn-sm btn-transparent" th:classappend="${user.defaultSignImageNumber == iterator.index} ? 'text-warning' : 'text-secondary'">
+                                                    <i class="fa-solid fa-star"></i>
+                                                </a>
+                                            </td>
+                                            <td>
+                                                <button th:id="'deleteSign_' + ${signImageId}" th:data-es-id="${signImageId}" role="button" class="btn btn-sm btn-danger text-white">
+                                                    <i class="fa-solid fa-trash-alt"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    </th:block>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="col-12 col-xl-8 mb-2 text-center">
+                                <label class="col-form-label">
+                                    Vous pouvez choisir une image provenant de votre ordinateur
+                                    <button data-bs-target="#collapseHelpSignImage" data-bs-toggle="collapse"
+                                            type="button"
+                                            class="btn btn-sm btn-transparent">
+                                        <i class="fa-solid fa-info-circle text-info"></i>
+                                    </button>
+                                    <div class="collapse" id="collapseHelpSignImage">
+                                        <div class="alert alert-info">
+                                            <small> Après avoir sélectionné une image, vous pourrez ajuster sa
+                                                taille pour
+                                                que la signature entre dans le carré blanc. La résolution de l’image sera de 600*300 pixels.
+                                            </small>
+                                        </div>
+                                    </div>
+                                </label>
+                                <div class="mx-auto mb-1" style="width: 600px;">
+                                    <input type="file" class="form-control" id="vanilla-upload" value="Choose a file" accept="image/*" aria-describedby="inputGroupFileAddon01"/>
+                                </div>
+                                <br/>
+                                <label id="signPadLabel" class="col-form-label">Vous pouvez dessiner une signature dans le rectangle ci dessous</label>
+                                <div id="signPad">
+                                    <div id="signPadTip" style="
+                                        position: absolute;
+                                        top: 0;
+                                        left: 0;
+                                        width: 100%;
+                                        height: 100%;
+                                        display: flex;
+                                        align-items: center;
+                                        justify-content: center;
+                                        color: rgba(0, 0, 0, 0.2); /* Texte transparent */
+                                        font-size: 48px;
+                                        font-family: Arial, sans-serif;
+                                        pointer-events: none; /* Empêche l'interaction avec le texte */
+                                        user-select: none; /* Rend le texte non sélectionnable */
+                                    ">
+                                        Dessinez votre signature ici
+                                    </div>
+                                    <canvas id="canvas" style="border: 1px solid black;"></canvas>
+                                    <button id="validate" type="button" class="btn btn-light btn-outline-dark d-none">
+                                        Valider la signature
+                                    </button>
+                                    <button id="erase" type="button" class="btn btn-light btn-outline-dark float-left">
+                                        <i class="fa-solid fa-trash"></i>
+                                    </button>
+                                    <button id="reset" type="button" class="btn btn-light btn-outline-dark d-none">
+                                        Réinitialiser
+                                    </button>
+                                </div>
+                                <div id="sign-crop" class="mx-auto">
+                                <div id="crop-div" class="alert rounded-3 border-secondary-subtle text-dark text-center" style="display: none;">
+                                    <div class="d-flex justify-content-center">
+                                        <button type="button" id="crop-zoomout"
+                                                class="btn btn-light btn-outline-dark ms-1 d-none d-lg-block">
+                                            <i class="fa-solid fa-search-minus"></i></button>
+                                        <button type="button" id="crop-zoomin"
+                                                class="btn btn-light btn-outline-dark ms-1 d-none d-lg-block">
+                                            <i class="fa-solid fa-search-plus"></i></button>
+                                        <button type="button"
+                                                class="btn btn-light btn-outline-dark ms-1 d-none d-lg-block vanilla-rotate"
+                                                data-deg="90"><i class="fa-solid fa-undo"></i></button>
+                                        <button type="button"
+                                                class="btn btn-light btn-outline-dark ms-1 d-none d-lg-block vanilla-rotate"
+                                                data-deg="-90"><i class="fa-solid fa-redo"></i></button>
+                                    </div>
+                                    <div id="vanilla-crop" class="mt-2"></div>
+                                </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <input type="hidden" th:field="*{signImageBase64}"/>
+                </div>
+                <div class="alert rounded-3 border-secondary-subtle mb-1 col-lg-11 m-2">
+                    <h5>Mes paramètres de signature</h5>
+                    <div class="form-check form-switch form-switch-md mx-auto">
+                        <div class="form-check">
+                            <input id="saveSignRequestParamsYes" class="form-check-input" type="radio" name="saveSignRequestParams" value="true" th:checked="${user.favoriteSignRequestParams == null}">
+                            <label class="form-check-label" for="saveSignRequestParamsYes">Enregistrer automatiquement mes paramètres</label>
+                        </div>
+                        <div class="form-check">
+                            <input id="saveSignRequestParamsNo" class="form-check-input" type="radio" name="saveSignRequestParams" value="false" th:checked="${user.favoriteSignRequestParams != null}">
+                            <label class="form-check-label" for="saveSignRequestParamsNo">Configurer mes paramètres de signature préférés</label>
+                        </div>
+                    </div>
+                    <div id="signRequestParamsCleanDiv" class="d-flex flex-column align-items-center justify-content-center">
+                        <p class="w-100 alert alert-info m-2">Vos paramètres seront enregistrés après chaque signature.<br>Pour revenir à la configuration d’origne ou en cas de problème d’affichage de votre signature cliquez ici :</p>
+                        <button type="button" id="signRequestParamsClean" class="btn btn-secondary w-50"><i class="fi fi-rr-sparkles"></i> Nettoyer mes paramètres enregistrés</button>
+                    </div>
+                    <div id="signRequestParamsFormDiv" class="card-body center" style="width:100%; min-height: 400px;">
+                        <p class="alert alert-info m-2">Configurer vos paramètres de signature. Ils seront rechargé à chaque nouvelle signature. L’image par défaut se configure ci-dessus à l’aide de l’étoile <i class="fa-solid fa-star text-warning"></i>
+                            <br>
+                            Ne pas oublier d’enregistrer vos paramètres en bas à droite !
+                        </p>
+                        <div th:replace="~{fragments/signrequestparams :: signrequestparam}"></div>
+                    </div>
+                </div>
+
+                <div th:unless="${user.userType.name() == 'external'}" class="alert rounded-3 border-secondary-subtle mb-1 col-lg-11 m-2" th:if="${validationToolsEnabled && !globalProperties.disableCertStorage}">
+                    <h5>Paramètres de signature électronique (Facultatif)</h5>
+                    <div id="keyForm" class="form-group col-10 mx-auto">
+                        <label class="col-form-label">Magasin de certificats
+                            <button data-bs-target="#collapseHelpKeyStore" data-bs-toggle="collapse" type="button"
+                                    class="btn btn-sm btn-transparent">
+                        <span class="fa-solid fa-info-circle text-info"> <!-- -->
+                        </span>
+                            </button>
+                            <div class="collapse collapse" id="collapseHelpKeyStore">
+                                <div class="alert alert-info">
+                                    <small> Pour demander un certificat merci de contacter le RSSI de l'établissement : <a
+                                            th:href="'mailto:' + #{application.rssi}"
+                                            target="_blank" th:text="#{application.rssi}"></a>
+                                    </small>
+                                </div>
+                            </div>
+                        </label>
+                        <div th:if="${keystoreFileName != null}" class="alert alert-secondary">
+                            Keystore actuel : <a
+                                href="/ws-secure/users/get-keystore"><span
+                                th:text="${keystoreFileName}"></span></a>
+                            <br>
+                            <button type="button"
+                                    class="btn btn-sm btn-primary text-left" data-bs-toggle="modal"
+                                    data-bs-target="#testKeystore">
+                                <i class="fa-solid fa-certificate"></i> Tester mon certificat
+                            </button>
+                            <button type="button"
+                                    class="btn btn-sm btn-danger text-left" data-bs-toggle="modal"
+                                    data-bs-target="#removeKeystore">
+                                <i class="fa-solid fa-trash-alt"></i> Supprimer mon certificat
+                            </button>
+                        </div>
+                        <div class="form-group mb-3">
+                            <div class="custom-file">
+                                <input id="inputGroupFile03" type="file" accept="application/x-pkcs12"
+                                    class="form-control" name="multipartKeystore" value="Choose a file"
+                                    aria-describedby="inputGroupFileAddon02"/>
+                                <label for="inputGroupFile03" class="custom-file-label"> Choisir un fichier au
+                                    format pkcs12 (.P12)
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+    <th:block th:each="signImageId, iterator : ${userImagesIds}">
+        <form th:id="'deleteForm-' + ${signImageId}" th:action="'/'+${user.userType.name() == 'external' ? 'otp' : 'user'}+'/users/delete-sign/' + ${signImageId}" th:method="'delete'">
+        </form>
+    </th:block>
+</main>
+
+<div data-bs-focus="false" class="modal fade" id="accessTokenModal"  role="dialog" aria-labelledby="accessTokenModal" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <form th:action="'/user/users/renew-token'" method="post">
+                <div class="modal-header">
+                    <h3 class="modal-title">Régénérer mon token d’accès API</h3>
+                </div>
+                <div class="modal-body">
+                La régénération de votre token d’accès API va entraîner la désactivation de l’ancien token. Êtes-vous sûr de vouloir continuer ?
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary float-right" data-bs-dismiss="modal">Annuler</button>
+                    <input class="btn btn-primary" type="submit" value="Valider"/>
+
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div data-bs-focus="false" class="modal fade" id="testKeystore"  role="dialog" aria-labelledby="testKeystore" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <form th:action="'/user/users/view-cert'" method="post">
+                <div class="modal-header">
+                    <h3 class="modal-title">Tester mon certificat</h3>
+                </div>
+                <div class="modal-body">
+                    <div class="input-group mb-2">
+                        <div th:if="${password == null}">
+                            <input class="form-control" placeholder="Mot de passe" type="password" name="password"/>
+                        </div>
+                        <div th:unless="${password == null}">
+                            Mot de passe en cache
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary float-right" data-bs-dismiss="modal">Annuler</button>
+                    <input class="btn btn-primary" type="submit" value="Afficher le certificat"/>
+
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div data-bs-focus="false" class="modal fade" id="removeKeystore"  role="dialog" aria-labelledby="testKeystore" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <form action="/user/users/remove-keystore" method="get">
+                <div class="modal-header">
+                    <h3 class="modal-title">Confirmer la suppression du certificat</h3>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary float-right" data-bs-dismiss="modal">Annuler</button>
+                    <input class="btn btn-danger" type="submit" value="Confirmer"/>
+
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<footer th:replace="~{fragments/footer :: footer}"></footer>
+</body>
+</html>

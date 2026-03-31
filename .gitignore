@@ -1,0 +1,9 @@
+.DS_Store
+.idea/
+*.iml
+.env
+.env.local
+web/node_modules/
+web/dist/
+esup-signature-backend/target/
+*.log

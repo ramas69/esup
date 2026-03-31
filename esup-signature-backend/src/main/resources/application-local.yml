@@ -1,0 +1,69 @@
+# Profil « local » : pas de connexion LDAP (évite ldap.univ-ville.fr / UnknownHostException).
+#
+# Lancer (espace obligatoire avant -Dspring-boot.run.profiles) :
+#   mvn -DskipTests spring-boot:run -Dspring-boot.run.profiles=local
+#
+# - Exclut la création automatique du LdapContextSource.
+# - spring.ldap.base=off : les beans @ConditionalOnProperty(spring.ldap.base) ne se chargent pas.
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.ldap.LdapAutoConfiguration
+  ldap:
+    base: off
+  mail:
+    host: 127.0.0.1
+    port: 1025
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+
+# Après démarrage : ouvre http://localhost:8081/login/shibentry puis tu es redirigé (compte admin@local.dev créé).
+# L’admin web : http://localhost:8081/admin/ws-access-token
+#
+# Autorise les appels /ws/** depuis ta machine (sinon refus même avec x-api-key).
+# Shibboleth « simulé » : ne jamais activer en prod.
+security:
+  web:
+    ws-access-authorize-ips:
+      - 127.0.0.1
+      - 0:0:0:0:0:0:0:1
+  shib:
+    principal-request-header: REMOTE_USER
+    credentials-request-header: MEMBER
+    idp-url: http://localhost
+    title: Connexion développement
+    dev:
+      enable: true
+      eppn: admin@local.dev
+      mail: admin@local.dev
+      sn: Admin
+      givenName: Local
+      # Deux « groupes » (séparateur ; comme côté Shib) : sinon seul ROLE_ADMIN est posé et
+      # /user/** (signature, parapheur…) refuse l’accès → page « Accès refusé ».
+      member: "for.esup-signature.admin;for.esup-signature.user"
+      credentials-header: MEMBER
+
+# Si tu changes le port, mets la même valeur dans web/.env : VITE_DEV_ESUP_PROXY_TARGET=http://localhost:8081
+server:
+  port: 8081
+
+# --- E-mail (OTP pour signataires « externes ») ---
+# Avec « Envoi automatique » (pending) dans l’API web, esup-signature envoie un mail OTP.
+# Le application.yml d’exemple pointe vers smtp.univ-ville.fr (inexistant) → UnknownHostException.
+#
+# Option A — relais local Mailpit (recommandé) :
+#   brew install mailpit && mailpit
+#   SMTP : 127.0.0.1:1025 · interface web : http://127.0.0.1:8025
+#
+# Option B — sans aucun SMTP : ajoute org.springframework.boot.autoconfigure.mail.MailSenderAutoConfiguration
+#   à spring.autoconfigure.exclude (en plus de LdapAutoConfiguration). L’OTP est créé mais pas envoyé ;
+#   le lien est loggé en WARN par MailService.sendOtp.
+global:
+  root-url: http://localhost:8081
+
+mail:
+  from: dev@localhost

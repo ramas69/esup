@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="fr" xmlns:th="http://www.thymeleaf.org">
+<!--/*@thymesVar id="workflow" type="org.esupportail.esupsignature.entity.Workflow"*/-->
+<head th:replace="~{fragments/head :: head}"></head>
+<body>
+<script th:inline="javascript" type="module">
+    import {WorkflowUi} from '/js/modules/ui/workflows/WorkflowUi.js?version=@[(${versionApp})]@';
+    new WorkflowUi();
+</script>
+<header th:replace="~{fragments/nav :: nav}"></header>
+<main role="main">
+    <div class="wrapper">
+        <nav id="breadcrumb" aria-label="breadcrumb" class="breadcrumb-nav breadcrumb-nav-full-fixed">
+            <ol class="breadcrumb col-12">
+                <li class="breadcrumb-item active"><a href="/">Accueil</a></li>
+                <li aria-current="page" class="breadcrumb-item active">Circuit : <span th:text="${workflow.description}"></span>
+                </li>
+            </ol>
+        </nav>
+        <div id="content" class="content-fixed-breadcrumb">
+            <div id="addButton" class="fixed-action-btns"  onmouseover="$('#addButton').toggleClass('active');" onmouseout="$('#addButton').toggleClass('active');">
+                <ul id="collapseExample" class="list-unstyled">
+                    <li>
+                        <a th:if="${workflow.documentsSourceUri != null}" title="Scanner la source" type="button" th:href="'/user/workflows/get-files-from-source/' + ${workflow.id}" class="btn-lg btn-floating bg-success">
+                            <i class="fa-solid fa-binoculars"></i>
+                        </a>
+                    </li>
+                    <li>
+                        <a role="button" title="Ajouter une étape" class="btn-lg btn-floating bg-primary" data-bs-toggle="modal" data-bs-target="#addStep">
+                            <span class="fa-stack fa-1x">
+                                <i class="fa-solid fa-shoe-prints fa-stack-1x" style="margin-top: 27px; margin-left: 10px"></i>
+                                <i class="fa-solid fa-plus fa-stack-2x" style="margin-top: 8px; margin-left: -5px"></i>
+                            </span>                        </a>
+                    </li>
+                    <li>
+                        <form id="delete" th:action="'/user/workflows/' + ${workflow.id}" th:method="delete">
+                            <a id="delete-button" role="button" title="Supprimer" class="btn-lg btn-floating bg-danger">
+                                <i class="fa-solid fa-trash-alt fa-2xl"></i>
+                            </a>
+                        </form>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="alert alert-light rounded-3 col-lg-10 mx-auto mb-1">
+                <h5>Paramètres généraux</h5>
+                <form id="params" th:action="'/user/workflows/' + ${workflow.id}" th:method="'put'">
+                    <div class="form-group">
+                        <label class="form-label" for="name"><strong>Nom du circuit</strong></label>
+                        <input type="text" class="form-control" name="name" id="name" th:value="${workflow.description}"/>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="viewersSelect">Observateurs</label>
+                        <select id="viewersSelect" class="auto-select-users" multiple="multiple" name="viewers">
+                            <option data-placeholder="true"></option>
+                            <th:block th:each="viewer : ${workflow.viewers}">
+                                <option selected="selected" th:value="${viewer.email}" th:text="${viewer.firstname} + ' ' + ${viewer.name} + ' (' + ${viewer.email} + ')'"></option>
+                            </th:block>
+                        </select>
+                    </div>
+                    <strong>Options</strong>
+                    <div class="form-check mb-2">
+                        <input id="sendAlertToAllRecipients" type="checkbox" class="form-check-input" th:field="${workflow.sendAlertToAllRecipients}"/>
+                        <label for="sendAlertToAllRecipients" class="form-check-label">Avertir tous les participants à la fin du circuit</label>
+                    </div>
+                    <button title="Enregistrer" type="submit" class="btn btn-success mt-2"><i class="fi fi-rr-disk"></i></button>
+                </form>
+            </div>
+            <div class="alert alert-light col-lg-10 mx-auto mb-1">
+                <h5 class="text-center"><b>Étapes</b></h5>
+                <dl class="row border-bottom m-0">
+                    <dd>
+                        <div th:if="${workflow.workflowSteps.size() > 0}" th:replace="~{admin/workflows/cards/stepscard :: stepscard}"></div>
+                        <div th:unless="${workflow.workflowSteps.size() > 0}" class="alert alert-secondary">
+                            Vous pouvez ajouter des étapes
+                        </div>
+                    </dd>
+                </dl>
+            </div>
+            <div data-bs-focus="false" class="modal fade" id="addStep"  role="dialog" aria-labelledby="addStepLabel" aria-hidden="true">
+                <div class="modal-dialog modal-lg" role="document">
+                    <div class="modal-content">
+                        <form th:action="'/user/workflows/add-step/' + ${workflow.id}" method="post">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="addStepLabel">Ajouter une étape</h5>
+                            </div>
+                            <div class="modal-body">
+                                <div class="form-group mb-3">
+                                    <label class="form-label">Description de l’étape :</label>
+                                    <input name="description" type="text" class="form-control" />
+                                </div>
+                                <div class="form-group mb-3">
+                                    <label class="form-label" for="stepNumber">Ajouter cette étape :</label>
+                                    <select class="slim-select-simple" name="stepNumber" id="stepNumber" required="required">
+                                        <option th:value="0" th:text="${'Au début'}"></option>
+                                        <option th:each="step, status : ${allSteps}" th:value="${status.index + 1}" th:text="${'avant l''étape ' + #conversions.convert(status.index + 2, 'java.lang.Integer')}"></option>
+                                        <option th:value="-1" th:text="${'A la fin'}"></option>
+                                    </select>
+                                </div>
+                                <div class="form-check form-switch form-switch-md">
+                                    <label class="form-check-label" for="changeable">
+                                        <strong>L'utilisateur peut modifier les participants</strong>
+                                        <button data-bs-target="#collapseHelpChangeable" data-bs-toggle="collapse" type="button" class="btn btn-sm btn-transparent">
+                                            <span class="fa-solid fa-info-circle text-info"></span>
+                                        </button>
+                                        <div class="collapse" id="collapseChangeable">
+                                            <div class="alert alert-info">
+                                                <small>
+                                                    L'utilisateur pourra changer les noms des participants au moment de valider sa demande de signature
+                                                </small>
+                                            </div>
+                                        </div>
+                                    </label>
+                                    <input type="checkbox" class="form-check-input" name="changeable" id="changeable"/>
+                                </div>
+                                <div class="form-group mb-3">
+                                    <select class="auto-select-users" name="recipientsEmails" id="stepRecipientsEmails" multiple="multiple"></select>
+                                </div>
+                                <div class="form-check form-switch form-switch-md">
+                                    <input type="checkbox" class="form-check-input" name="allSignToComplete" id="all-sign-to-complete"/>
+                                    <label class="form-check-label form-switch" for="all-sign-to-complete">
+                                        <strong> Tous les participants doivent signer pour valider l'étape </strong>
+                                        <button data-bs-target="#collapseHelpAllSign" data-bs-toggle="collapse" type="button" class="btn btn-sm btn-transparent">
+                                            <span class="fa-solid fa-info-circle text-info"></span>
+                                        </button>
+                                        <div class="collapse" id="collapseHelpAllSign">
+                                            <div class="alert alert-info">
+                                                <small>
+                                                    <ul>
+                                                        <li>
+                                                            Oui : Tous les participants doivent signer pour que la demande passe au status "Signé"
+                                                        </li>
+                                                        <li>
+                                                            Non : Une seule signature suffit
+                                                        </li>
+                                                    </ul>
+                                                </small>
+                                            </div>
+                                        </div>
+                                    </label>
+                                </div>
+
+                                <div class="form-group mb-3" id="_signType_div_id">
+                                    <label for="signType_id"> <strong> Type de signature
+                                        par défaut
+                                        <button data-bs-target="#collapseHelpSignType"
+                                                data-bs-toggle="collapse" type="button"
+                                                class="btn btn-sm btn-transparent">
+                                            <i class="fa-solid fa-info-circle text-info"></i>
+                                        </button>
+                                    </strong>
+                                        <div class="collapse" id="collapseHelpSignType">
+                                            <div class="alert alert-info">
+                                                <ul>
+                                                    <li>PAdES/XAdES : s'appuie sur le certificat P12
+                                                        uploader au niveau de vos paramètres
+                                                    </li>
+                                                    <li>Apposition de la signature : ajoute simplement
+                                                        l'image de votre signature sur un PDF à l'endroit voulu
+                                                    </li>
+                                                    <li>PAdES/XAdES eIDas: s'appuie l'application Esup-DSS-Client
+                                                        qui permet l'utilisation d'un certificat matériel
+                                                    </li>
+                                                    <li>Confirmation de lecture : permet de valider la
+                                                        lecture d'un document
+                                                    </li>
+                                                </ul>
+                                            </div>
+                                        </div>
+                                    </label>
+                                    <div class="col-lg-10">
+                                        <select class="slim-select-simple" id="signType_id" name="signType" size="1">
+                                            <th:block th:each="signType : ${signTypes}">
+                                                <option th:value="${signType}" th:text="#{'signbook.signtype.' + ${signType}}"></option>
+                                            </th:block>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                                <button type="submit" class="btn btn-success">Ajouter</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+    </div>
+</main>
+<footer th:replace="~{fragments/footer :: footer}"></footer>
+</body>
+</html>
